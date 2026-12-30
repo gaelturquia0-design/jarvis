@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JARVIS // iPhone Pose</title>
+  <style>
+    body { margin: 0; background: #020b12; color: #00e5ff; font-family: monospace; padding: 14px; }
+    video, canvas { width: 100%; max-width: 480px; border: 1px solid #00e5ff; border-radius: 6px; display: block; }
+    canvas { margin-top: 10px; }
+    .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+    input, button { padding: 10px; background: #041926; color: #00e5ff; border: 1px solid #00e5ff; border-radius: 4px; }
+    input { flex: 1; min-width: 180px; }
+  </style>
+</head>
+<body>
+  <h3>POSE EN IPHONE (SIN CARGA EN PC)</h3>
+  <div class="row">
+    <input id="pcUrl" value="http://192.168.1.50:5000" placeholder="http://IP_DE_TU_PC:5000" />
+    <button id="btnStart">INICIAR</button>
+  </div>
+  <div id="info">Estado: detenido</div>
+  <video id="vid" playsinline autoplay muted></video>
+  <canvas id="cvs"></canvas>
+
+  <script type="module">
+    import { PoseLandmarker, FilesetResolver, DrawingUtils } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    const vid = document.getElementById("vid");
+    const cvs = document.getElementById("cvs");
+    const ctx = cvs.getContext("2d");
+    const info = document.getElementById("info");
+    let landmarker = null;
+    let lastSend = 0;
+
+    async function enviarTelemetria(baseUrl, detectado, visibilidad) {
+      const now = Date.now();
+      if (now - lastSend < 500) return;
+      lastSend = now;
+      try {
+        await fetch(`${baseUrl}/camara/telemetria`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ activa: true, detectado, visibilidad })
+        });
+      } catch {}
+    }
+
+    document.getElementById("btnStart").onclick = async () => {
+      const baseUrl = document.getElementById("pcUrl").value.trim().replace(/\/+$/, "");
+      info.textContent = "Cargando cámara y modelo...";
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+      vid.srcObject = stream;
+      await vid.play();
+
+      const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+      landmarker = await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numPoses: 1
+      });
+
+      const drawer = new DrawingUtils(ctx);
+      const loop = () => {
+        if (vid.readyState >= 2) {
+          cvs.width = vid.videoWidth;
+          cvs.height = vid.videoHeight;
+          const res = landmarker.detectForVideo(vid, performance.now());
+          ctx.clearRect(0, 0, cvs.width, cvs.height);
+          const lm = res.landmarks?.[0];
+          if (lm) {
+            drawer.drawLandmarks(lm, { radius: 3 });
+            drawer.drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS);
+            const vis = lm.reduce((a, p) => a + (p.visibility ?? 0), 0) / lm.length;
+            info.textContent = `DETECTADO (${vis.toFixed(2)})`;
+            enviarTelemetria(baseUrl, true, vis);
+          } else {
+            info.textContent = "BUSCANDO CUERPO...";
+            enviarTelemetria(baseUrl, false, 0);
+          }
+        }
+        requestAnimationFrame(loop);
+      };
+      loop();
+    };
+  </script>
+</body>
+</html>

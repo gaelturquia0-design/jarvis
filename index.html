@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>J.A.R.V.I.S. // AR SYSTEM</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Consolas", monospace; }
+    body {
+      background: #020b12;
+      color: #00e5ff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px;
+      background-image: linear-gradient(rgba(0, 229, 255, 0.05) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(0, 229, 255, 0.05) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+    .header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    .panel {
+      border: 1px solid #00e5ff;
+      padding: 10px 16px;
+      background: rgba(0, 25, 40, 0.75);
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    .main {
+      display: grid;
+      grid-template-columns: 1fr 420px;
+      gap: 18px;
+      align-items: center;
+    }
+    @media (max-width: 900px) { .main { grid-template-columns: 1fr; } }
+    .core-box { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .core {
+      width: 170px; height: 170px; border-radius: 50%;
+      border: 3px solid #00e5ff;
+      box-shadow: 0 0 28px rgba(0, 229, 255, 0.45), inset 0 0 22px rgba(0, 229, 255, 0.3);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; letter-spacing: 2px;
+    }
+    .cam-panel {
+      border: 1px solid #00e5ff;
+      border-radius: 6px;
+      padding: 12px;
+      background: rgba(0, 20, 32, 0.8);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .cam-view {
+      width: 100%; aspect-ratio: 16 / 9;
+      background: #01070c; border: 1px solid rgba(0, 229, 255, 0.35);
+      object-fit: cover; border-radius: 4px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    input, button {
+      padding: 9px 12px;
+      background: rgba(0, 15, 25, 0.9);
+      border: 1px solid #00e5ff;
+      color: #00e5ff;
+      border-radius: 4px;
+      outline: none;
+    }
+    input { flex: 1; min-width: 140px; }
+    button { background: rgba(0, 229, 255, 0.16); cursor: pointer; }
+    button:hover { background: rgba(0, 229, 255, 0.35); }
+    #status {
+      padding: 12px; border: 1px solid #00e5ff; border-radius: 4px;
+      background: rgba(0, 25, 40, 0.8); text-align: center; min-height: 44px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="panel">STARK INDUSTRIES // OS — <span id="clock">00:00:00</span></div>
+    <div class="panel" id="poseInfo">CUERPO: SIN SEÑAL</div>
+  </div>
+
+  <div class="main">
+    <div class="core-box">
+      <div class="core" id="coreState">ONLINE</div>
+      <div class="panel">Herramientas: Spotify · YouTube · Google · Apps · Pose</div>
+    </div>
+
+    <div class="cam-panel">
+      <img id="camView" class="cam-view" alt="Stream de cámara móvil" />
+      <div class="row">
+        <input id="camIdx" type="text" placeholder="Índice webcam (ej: 1) o URL MJPEG" />
+        <button id="camStart" type="button">ACTIVAR CAM</button>
+        <button id="camStop" type="button">APAGAR</button>
+      </div>
+    </div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:10px;max-width:920px;width:100%;margin:0 auto;">
+    <div id="status">En espera de órdenes, señor.</div>
+    <div class="row">
+      <button id="micBtn" type="button">HABLAR</button>
+      <input id="cmdInput" type="text" placeholder="Ej: Busca Back in Black en Spotify..." />
+      <button id="sendBtn" type="button">ENVIAR</button>
+    </div>
+  </div>
+
+  <script>
+    const API = "http://127.0.0.1:5000";
+    setInterval(() => {
+      document.getElementById("clock").textContent = new Date().toLocaleTimeString("es-MX");
+    }, 1000);
+
+    function hablarJarvis(texto) {
+      if (!("speechSynthesis" in window) || !texto) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(texto);
+      u.lang = "es-MX"; u.rate = 1.02; u.pitch = 0.92;
+      const voces = window.speechSynthesis.getVoices();
+      const voz = voces.find(v => /es/i.test(v.lang)) || null;
+      if (voz) u.voice = voz;
+      const core = document.getElementById("coreState");
+      u.onstart = () => core.textContent = "HABLANDO";
+      u.onend = () => core.textContent = "ONLINE";
+      window.speechSynthesis.speak(u);
+    }
+
+    async function enviarComando(texto) {
+      const cmd = (texto || "").trim();
+      if (!cmd) return;
+      const status = document.getElementById("status");
+      const core = document.getElementById("coreState");
+      status.textContent = "Procesando...";
+      core.textContent = "PROCESANDO";
+      try {
+        const res = await fetch(`${API}/comando`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ comando: cmd })
+        });
+        const data = await res.json();
+        const resp = data.respuesta || "Orden ejecutada, señor.";
+        status.textContent = resp;
+        core.textContent = "ONLINE";
+        hablarJarvis(resp);
+      } catch {
+        status.textContent = "Error: sin conexión con server.py.";
+        core.textContent = "ONLINE";
+      }
+    }
+
+    document.getElementById("sendBtn").onclick = () => {
+      const i = document.getElementById("cmdInput");
+      enviarComando(i.value); i.value = "";
+    };
+    document.getElementById("cmdInput").addEventListener("keydown", e => {
+      if (e.key === "Enter") { enviarComando(e.target.value); e.target.value = ""; }
+    });
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const micBtn = document.getElementById("micBtn");
+    if (SpeechRec) {
+      const rec = new SpeechRec();
+      rec.lang = "es-MX";
+      micBtn.onclick = () => { document.getElementById("coreState").textContent = "ESCUCHANDO"; rec.start(); };
+      rec.onresult = e => { const t = e.results[0][0].transcript; document.getElementById("cmdInput").value = t; enviarComando(t); };
+      rec.onerror = () => { document.getElementById("coreState").textContent = "ONLINE"; };
+    } else { micBtn.disabled = true; }
+
+    document.getElementById("camStart").onclick = async () => {
+      const val = document.getElementById("camIdx").value.trim();
+      const body = val.startsWith("http") ? { url: val } : (val !== "" ? { index: Number(val) } : {});
+      await fetch(`${API}/camara/iniciar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      document.getElementById("camView").src = `${API}/camara/stream?t=${Date.now()}`;
+    };
+
+    document.getElementById("camStop").onclick = async () => {
+      await fetch(`${API}/camara/detener`, { method: "POST" });
+      document.getElementById("camView").removeAttribute("src");
+    };
+
+    setInterval(async () => {
+      try {
+        const r = await fetch(`${API}/camara/estado`);
+        const s = await r.json();
+        document.getElementById("poseInfo").textContent = s.activa
+          ? (s.detectado ? `CUERPO: DETECTADO (${s.visibilidad})` : "CUERPO: BUSCANDO")
+          : "CUERPO: SIN SEÑAL";
+      } catch {}
+    }, 1000);
+  </script>
+</body>
+</html>
